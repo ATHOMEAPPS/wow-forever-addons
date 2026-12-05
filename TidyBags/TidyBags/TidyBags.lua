@@ -929,14 +929,11 @@ local function BuildInventory()
 
 	w:HookScript("OnHide", function()
 		PlaySound(SOUNDKIT.IG_BACKPACK_CLOSE)
-		if not syncing then
-			-- closed by us (X / ESC): close Blizzard's bags too, next frame
-			C_Timer.After(0, function()
-				if ns.AnyInventoryBagOpen() then
-					CloseAllBags()
-				end
-			end)
-		end
+		-- v2.9: never call Blizzard's CloseAllBags() from here. Run from addon code it
+		-- taints ContainerFrame.lua's FRAME_THAT_OPENED_BAGS; the next bank visit reads
+		-- it (OpenAllBags), taints BankPanel.bankType, and every right-click on a bag
+		-- item is blocked until /reload. Blizzard's bags may stay "open" behind the
+		-- scenes; the toggle hooks below follow our window instead, so B still works.
 	end)
 
 	return w
@@ -1154,10 +1151,17 @@ local function SetShownQuietly(w, show)
 	end
 end
 
+local toggledThisFrame = false
+
 local syncDriver = CreateFrame("Frame")
 syncDriver:Hide()
 syncDriver:SetScript("OnUpdate", function(self)
 	self:Hide()
+	if toggledThisFrame then
+		-- a key press / bag-bar click already set our window this frame
+		toggledThisFrame = false
+		return
+	end
 	local open = ns.AnyInventoryBagOpen()
 	if open and not inventory:IsShown() then
 		-- opening the bags always starts on the logged-in character
@@ -1169,6 +1173,25 @@ end)
 local function QueueSync()
 	syncDriver:Show()
 end
+
+-- B, Shift+B, the backpack and the bag bar: toggle OUR window. Blizzard's own open /
+-- closed state can be out of step after the user closes our window with X or ESC
+-- (see the OnHide note), so it can't decide. Once per frame, because Blizzard's
+-- toggles call each other (ToggleBackpack -> ToggleBag).
+local function ToggleOurs()
+	if toggledThisFrame or not inventory then
+		return
+	end
+	toggledThisFrame = true
+	local open = not inventory:IsShown()
+	if open then
+		inventory.owner = nil -- opening the bags always starts on the logged-in character
+	end
+	SetShownQuietly(inventory, open)
+	QueueSync() -- clears toggledThisFrame next frame
+end
+
+local TOGGLES = { ToggleBag = true, ToggleBackpack = true, ToggleAllBags = true }
 
 local function HookBlizzard()
 	for _, bag in ipairs(ns.InventoryBags()) do
@@ -1194,7 +1217,7 @@ local function HookBlizzard()
 	for _, name in ipairs({ "OpenBag", "CloseBag", "ToggleBag", "OpenBackpack", "CloseBackpack",
 			"ToggleBackpack", "OpenAllBags", "CloseAllBags", "ToggleAllBags" }) do
 		if _G[name] then
-			hooksecurefunc(name, QueueSync)
+			hooksecurefunc(name, TOGGLES[name] and ToggleOurs or QueueSync)
 		end
 	end
 
@@ -1431,3 +1454,4 @@ SlashCmdList.TIDYBAGS = function(msg)
 		print("  /tb errors        - saved errors and blocked actions (/tb errors clear empties it)")
 	end
 end
+

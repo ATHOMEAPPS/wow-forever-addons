@@ -127,7 +127,7 @@ blockFrame:SetScript("OnEvent", function(_, event, a, b)
 	Tell(format("the game blocked |cffffd100%s|r and blamed |cffffd100%s|r%s. Saved; /tb errors shows it.",
 		func or "?", addon or "?", combat and " (in combat)" or ""))
 	if GetCVar and GetCVar("taintLog") == "0" then
-		Tell("for the full story type |cffffffff/console taintLog 1|r, do it again, then log out (writes Logs\\taint.log).")
+		Tell("for the full story, close the game, add |cffffffffSET taintLog 1|r to WTF\\Config.wtf, do it again, then log out (writes Logs\\taint.log).")
 	end
 end)
 
