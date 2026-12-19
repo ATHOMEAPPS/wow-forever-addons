@@ -76,6 +76,29 @@ local function TakeClaim(delta)
 			return tremove(claims, i)
 		end
 	end
+	-- several sales at once (selling a whole bag) can arrive as ONE gold change:
+	-- find neighbouring sale claims that add up to exactly this amount
+	if delta > 0 then
+		for first = 1, #claims do
+			local sum = 0
+			for last = first, #claims do
+				local claim = claims[last]
+				if not (claim.cat == "vendor" and claim.sale and claim.amount) then
+					break
+				end
+				sum = sum + claim.amount
+				if sum == delta then
+					local group = {}
+					for _ = first, last do
+						tinsert(group, tremove(claims, first))
+					end
+					return { group = group }
+				elseif sum > delta then
+					break
+				end
+			end
+		end
+	end
 	-- one part of a split claim (mail: the gold and the postage can arrive as two changes)
 	for _, claim in ipairs(claims) do
 		if claim.entries then
@@ -116,6 +139,12 @@ end
 
 local function IsOpen(name)
 	local state = contexts[name]
+	-- MAIL_CLOSED doesn't reach us on Forever: without this the mailbox stayed "open"
+	-- until the next login, and coin from kills was recorded as "Mail"
+	if name == "mail" and state == true and MailFrame and not MailFrame:IsShown() then
+		contexts[name] = nil -- closed some time ago: no grace period
+		state = nil
+	end
 	return state == true or (state and Now() - state < CONTEXT_GRACE)
 end
 
@@ -133,6 +162,8 @@ local function FromContext(delta)
 	local plus = delta > 0
 	if IsOpen("trade") then
 		return "trade", "Trade with " .. (tradePartner or "?")
+	elseif plus and contexts.loot == true then
+		return "loot", "Loot: " .. Zone() -- a corpse is open right now
 	elseif IsOpen("mail") then
 		if plus then
 			return "mail", "Mail"
@@ -163,7 +194,7 @@ local function FromContext(delta)
 	elseif IsOpen("bank") then
 		return "other", plus and "Bank" or "Bank purchase (bag slot or tab)"
 	end
-	return "other", plus and "Other income" or "Other expense"
+	return "other", (plus and "Other income: " or "Other expense: ") .. Zone()
 end
 
 
@@ -171,6 +202,16 @@ end
 
 local function Classify(delta)
 	local claim = TakeClaim(delta)
+	if claim and claim.group then
+		for _, part in ipairs(claim.group) do
+			ns.Record(part.amount, part.cat, part.detail)
+			local sale = part.sale
+			if ns.OnItemSold then
+				ns.OnItemSold(sale[1], sale[2], sale[3], sale[4])
+			end
+		end
+		return
+	end
 	if claim then
 		if claim.entries then
 			for _, e in ipairs(claim.entries) do
@@ -266,6 +307,24 @@ for name, events in pairs(pairsOpenClose) do
 	ns.On(events[2], function() Close(name) end)
 end
 
+-- the game's own "window closed" signal, for windows whose *_CLOSED event is missing
+do
+	local types = Enum and Enum.PlayerInteractionType or {}
+	local names = {}
+	for key, name in pairs({ Merchant = "merchant", MailInfo = "mail", Auctioneer = "auction",
+		TaxiNode = "taxi", Trainer = "trainer", Transmogrifier = "transmog",
+		GuildBanker = "guildbank", Banker = "bank" }) do
+		if types[key] then
+			names[types[key]] = name
+		end
+	end
+	ns.On("PLAYER_INTERACTION_MANAGER_FRAME_HIDE", function(_, kind)
+		if names[kind] then
+			Close(names[kind])
+		end
+	end)
+end
+
 -- "You loot 3 Silver" / "Your share of the loot is ..." (text not read: it can be secret)
 ns.On("CHAT_MSG_MONEY", function()
 	Claim(nil, 1, "loot", "Loot: " .. Zone(), 3)
@@ -349,7 +408,7 @@ local function MailClaim(index)
 
 	if invoiceType == "seller" then
 		local what = (itemName or "item") .. ((count and count > 1) and (" x" .. count) or "")
-		local who = buyer or "several buyers"
+		local who = (buyer and buyer ~= "") and buyer or "several buyers"
 		local detail = "Sold " .. what .. " to " .. who
 		if bid and bid > 0 then
 			detail = detail .. " (price " .. ns.Money(bid) .. ", AH cut " .. ns.Money(consignment or 0) .. ")"

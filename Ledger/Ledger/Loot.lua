@@ -360,6 +360,45 @@ end
 
 --[[ Reading the table (used by the Loot view) ]]--
 
+-- In dungeons the game hides unit names from addons, so many mobs were saved without
+-- one. Their tooltip still has it. It can need a moment to load, so ask a few times.
+local asked = {}          -- npcID -> { tries, time of the last one }
+local refreshQueued = false
+local function TooltipName(id)
+	if not (C_TooltipInfo and C_TooltipInfo.GetHyperlink) or not tonumber(id) then
+		return nil
+	end
+	local ask = asked[id] or { 0, -10 }
+	asked[id] = ask
+	if ask[1] >= 4 or GetTime() - ask[2] < 1 then
+		return nil
+	end
+	ask[1], ask[2] = ask[1] + 1, GetTime()
+	local ok, data = pcall(C_TooltipInfo.GetHyperlink, "unit:Creature-0-0-0-0-" .. id .. "-0")
+	local line = ok and data and data.lines and data.lines[1]
+	local name
+	if line and not Secret(line.leftText) then -- secret check first, before any other test
+		name = line.leftText
+	end
+	if type(name) == "string" and name ~= "" and name ~= UNKNOWNOBJECT then
+		nameCache[id] = name
+		local mob = db and db.mobs[id]
+		if mob and not mob.n then
+			mob.n = name -- only ever fills in a missing name
+		end
+		return name
+	end
+	if ask[1] < 4 and not refreshQueued and C_Timer and C_Timer.After then
+		refreshQueued = true
+		C_Timer.After(1.2, function()
+			refreshQueued = false
+			if ns.RefreshLedger then
+				ns.RefreshLedger()
+			end
+		end)
+	end
+end
+
 function ns.MobName(key)
 	if key == "?" then
 		return "Unknown source"
@@ -371,7 +410,7 @@ function ns.MobName(key)
 		return "Fishing: " .. zone
 	end
 	local mob = db and db.mobs[key]
-	return (mob and mob.n) or nameCache[key] or ("Creature #" .. key)
+	return (mob and mob.n) or nameCache[key] or TooltipName(key) or ("Creature #" .. key)
 end
 
 function ns.MobZone(key)

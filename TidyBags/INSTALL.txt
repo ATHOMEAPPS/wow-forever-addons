@@ -1,4 +1,4 @@
-TidyBags 2.9 - install on another computer
+TidyBags 3.0 - install on another computer
 ==========================================
 Made for the Family, by Claude and EonJoe.
 

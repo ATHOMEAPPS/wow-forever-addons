@@ -121,8 +121,9 @@ end
 -- the chat window number of the Tells tab, or nil. Reads only (GetChatWindowInfo is a C function).
 function ns.FindTab()
 	for i = 1, MaxWindows() do
-		local name = GetChatWindowInfo(i)
-		if name == ns.TAB_NAME then
+		local name, _, _, _, _, _, shown, _, docked = GetChatWindowInfo(i)
+		-- a closed tab keeps its name, so it also has to be open (docked or on its own)
+		if name == ns.TAB_NAME and ((shown and shown ~= 0) or (docked and docked ~= 0)) then
 			return i
 		end
 	end
@@ -403,8 +404,9 @@ end
 
 -- fake messages for testing the window without anyone whispering
 function ns.AddTestMessages()
-	if not ns.isAway then
-		TidyChatDB.away = { start = time() - 600, stop = time(), list = {} }
+	-- added to what is already saved: real messages are never replaced
+	if not Away() then
+		TidyChatDB.away = { start = time() - 600, stop = not ns.isAway and time() or nil, list = {} }
 	end
 	local list = Away().list
 	tinsert(list, { t = time() - 540, k = "whisper", from = "Testfriend", class = "MAGE", text = "Hey, want to run a dungeon?" })
@@ -453,6 +455,14 @@ ns.On("PLAYER_LOGIN", function()
 	if TidyChatDB.away and not TidyChatDB.away.stop then
 		TidyChatDB.away.stop = time()
 	end
+	-- messages still waiting for a fight to end at logout: their line numbers mean
+	-- nothing in a new session, so they can't be filled in any more
+	for _, entry in ipairs(TidyChatDB.away and TidyChatDB.away.list or {}) do
+		if entry.line then
+			entry.line = nil
+			entry.text = "(sent during combat; see the " .. ns.TAB_NAME .. " tab)"
+		end
+	end
 	ns.Log("login")
 	-- check AFK every 2 s as well as on events: the event can come while the
 	-- flag is hidden (chat lockdown), and then no second event follows
@@ -468,6 +478,9 @@ end)
 
 -- file this character's away list back under its own name
 ns.On("PLAYER_LOGOUT", function()
+	if TidyChatDB and TidyChatDB.away and not TidyChatDB.away.stop then
+		TidyChatDB.away.stop = time() -- logged out while AFK
+	end
 	if TidyChatDB and ns.me then
 		TidyChatDB.awayByChar = TidyChatDB.awayByChar or {}
 		TidyChatDB.awayByChar[ns.me] = TidyChatDB.away

@@ -213,14 +213,19 @@ function Window:Matches(id, link, name, isQuest)
 	if self.searchText == "" then
 		return true
 	end
-	if self.searchText == "quest" then
-		return isQuest and true or false
-	end
 	name = name or ItemName(id, link)
-	if not name then
-		return true -- not loaded yet; GET_ITEM_INFO_RECEIVED will refresh
+	name = name and name:lower()
+	-- every word has to match, in any order; "quest" means quest items
+	for word in self.searchText:gmatch("%S+") do
+		if word == "quest" then
+			if not isQuest then
+				return false
+			end
+		elseif name and not name:find(word, 1, true) then
+			return false
+		end -- no name yet: not loaded; GET_ITEM_INFO_RECEIVED will refresh
 	end
-	return name:lower():find(self.searchText, 1, true) ~= nil
+	return true
 end
 
 -- the live bags this window shows
@@ -257,8 +262,9 @@ function Window:SavedContainers()
 			tinsert(order, bag)
 		end
 		sort(order, function(a, b)
-			if a < 0 then return false end -- keyring last
-			if b < 0 then return true end
+			if (a < 0) ~= (b < 0) then
+				return b < 0 -- keyring last
+			end
 			return a < b
 		end)
 	end
@@ -795,7 +801,7 @@ local function CreateWindow(kind, globalName)
 	w.search:SetPoint("TOPLEFT", PADDING + 6, -31)
 	w.search:SetPoint("TOPRIGHT", -PADDING - 120, -31)
 	w.search:HookScript("OnTextChanged", function(self)
-		w.searchText = (self:GetText() or ""):lower()
+		w.searchText = strtrim(self:GetText() or ""):lower()
 		w:UpdateAll()
 	end)
 
@@ -1153,6 +1159,15 @@ end
 
 local toggledThisFrame = false
 
+-- Our window can be closed while Blizzard's hidden bags still count as open (X button,
+-- see the OnHide note), so Blizzard's state alone can't decide. We keep our own note of
+-- which window (vendor, mailbox, bank ...) opened our bags, with the same rule Blizzard
+-- uses: that window closes them again, bags the player opened stay open.
+local openedBy          -- name of the window that opened ours; nil = the player did
+local wanted            -- what this frame's OpenAllBags / CloseAllBags calls ask for
+local leaveAlone        -- a window that did NOT open our bags was closed this frame
+local blizzWasOpen = false
+
 local syncDriver = CreateFrame("Frame")
 syncDriver:Hide()
 syncDriver:SetScript("OnUpdate", function(self)
@@ -1160,18 +1175,49 @@ syncDriver:SetScript("OnUpdate", function(self)
 	if toggledThisFrame then
 		-- a key press / bag-bar click already set our window this frame
 		toggledThisFrame = false
+		blizzWasOpen, wanted, leaveAlone = ns.AnyInventoryBagOpen(), nil, nil
 		return
 	end
-	local open = ns.AnyInventoryBagOpen()
+	local blizzOpen = ns.AnyInventoryBagOpen()
+	local open = inventory:IsShown()
+	if wanted ~= nil then
+		open = wanted and blizzOpen -- bags may not be allowed to open (dead, cutscene)
+	elseif blizzOpen ~= blizzWasOpen and not leaveAlone then
+		open = blizzOpen -- a single bag was opened or closed
+	end
+	blizzWasOpen, wanted, leaveAlone = blizzOpen, nil, nil
 	if open and not inventory:IsShown() then
 		-- opening the bags always starts on the logged-in character
 		inventory.owner = nil
+	end
+	if not open then
+		openedBy = nil
 	end
 	SetShownQuietly(inventory, open)
 end)
 
 local function QueueSync()
 	syncDriver:Show()
+end
+
+local function WindowName(frame)
+	return type(frame) == "table" and frame.GetName and frame:GetName() or nil
+end
+
+local function AfterOpenAllBags(frame)
+	if wanted == false or not inventory:IsShown() then
+		wanted, openedBy = true, WindowName(frame)
+	end
+	QueueSync()
+end
+
+local function AfterCloseAllBags(frame)
+	if not frame or (openedBy and WindowName(frame) == openedBy) then
+		wanted = false
+	elseif wanted == nil then
+		leaveAlone = true
+	end
+	QueueSync()
 end
 
 -- B, Shift+B, the backpack and the bag bar: toggle OUR window. Blizzard's own open /
@@ -1183,6 +1229,7 @@ local function ToggleOurs()
 		return
 	end
 	toggledThisFrame = true
+	openedBy = nil
 	local open = not inventory:IsShown()
 	if open then
 		inventory.owner = nil -- opening the bags always starts on the logged-in character
@@ -1191,7 +1238,11 @@ local function ToggleOurs()
 	QueueSync() -- clears toggledThisFrame next frame
 end
 
-local TOGGLES = { ToggleBag = true, ToggleBackpack = true, ToggleAllBags = true }
+local BAG_HOOKS = {
+	ToggleBag = ToggleOurs, ToggleBackpack = ToggleOurs, ToggleAllBags = ToggleOurs,
+	OpenAllBags = AfterOpenAllBags, CloseAllBags = AfterCloseAllBags,
+	OpenBag = QueueSync, CloseBag = QueueSync, OpenBackpack = QueueSync, CloseBackpack = QueueSync,
+}
 
 local function HookBlizzard()
 	for _, bag in ipairs(ns.InventoryBags()) do
@@ -1214,10 +1265,9 @@ local function HookBlizzard()
 		hooksecurefunc(ContainerFrameCombinedBags, "Hide", QueueSync)
 	end
 
-	for _, name in ipairs({ "OpenBag", "CloseBag", "ToggleBag", "OpenBackpack", "CloseBackpack",
-			"ToggleBackpack", "OpenAllBags", "CloseAllBags", "ToggleAllBags" }) do
+	for name, after in pairs(BAG_HOOKS) do
 		if _G[name] then
-			hooksecurefunc(name, TOGGLES[name] and ToggleOurs or QueueSync)
+			hooksecurefunc(name, after)
 		end
 	end
 
@@ -1451,7 +1501,7 @@ SlashCmdList.TIDYBAGS = function(msg)
 		print("  /tb options       - open the settings page (Options > AddOns > TidyBags)")
 		print("  /tb questwarn     - warn when a quest item goes in the bank (now " .. (db.questWarn and "on" or "off") .. ")")
 		print("  /tb reset         - move the windows back")
-		print("  /tb errors        - saved errors and blocked actions (/tb errors clear empties it)")
+		print("  /tb errors        - saved errors and blocked actions (clear empties it, record also catches Lua errors until /reload)")
 	end
 end
 

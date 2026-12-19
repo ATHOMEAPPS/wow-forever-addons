@@ -188,11 +188,14 @@ function ns.RefreshAway()
 		when:SetText("")
 	end
 
+	local today = date("%Y%m%d")
 	for _, e in ipairs(list) do
+		-- the list can hold messages from earlier days
+		local at = date(date("%Y%m%d", e.t) == today and "%H:%M" or "%b %d %H:%M", e.t)
 		local r, g, b = KindColor(e.k)
 		local kind = ns.KINDS[e.k] and ns.KINDS[e.k].label or e.k
 		local from = e.from or "?"
-		lines:AddMessage(format("|cff999999%s|r |c%s[%s]|r |c%s%s|r: %s", date("%H:%M", e.t), Hex(r, g, b), kind,
+		lines:AddMessage(format("|cff999999%s|r |c%s[%s]|r |c%s%s|r: %s", at, Hex(r, g, b), kind,
 			ClassHex(e.class), from, e.text or ""), r, g, b)
 	end
 	lines:ScrollToBottom()
@@ -378,7 +381,7 @@ SlashCmdList.TIDYCHAT = function(msg)
 	elseif cmd == "test" then
 		ns.AddTestMessages()
 		ns.ShowAway()
-		ns.Print("added 4 test messages. /tc clear removes them.")
+		ns.Print("added 4 test messages. /tc clear empties the whole list.")
 	elseif cmd == "status" then
 		local afk = UnitIsAFK("player")
 		local afkText = ns.IsSecret(afk) and "hidden by the game right now" or (afk and "yes" or "no")

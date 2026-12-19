@@ -50,7 +50,10 @@ ns.On("PLAYER_LOGIN", function()
 	Header("While you were away")
 	local get, set = Own("capture")
 	Checkbox("TIDYCHAT_CAPTURE", "Save whispers and party chat while AFK", "While you are AFK, keep every whisper, "
-		.. "Battle.net whisper and party message, with the time. Kept after logout.", get, set)
+		.. "Battle.net whisper and party message, with the time. Kept after logout.", get, function(value)
+			settings.capture = value
+			ns.UpdateNotice()
+		end)
 	get, set = Own("showWhenBack")
 	Checkbox("TIDYCHAT_SHOW_WHEN_BACK", "Show the list when I come back", "Open the \"While you were away\" window "
 		.. "when you stop being AFK, if anything was said. /tc opens it any time.", get, set)

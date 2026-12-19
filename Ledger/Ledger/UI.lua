@@ -401,6 +401,7 @@ search:HookScript("OnTextChanged", function(self)
 		ledger.view.lootOffset = 0
 		if text ~= "" then
 			ledger.view.mob = nil -- searching an item looks at every mob
+			ledger.view.cat, ledger.view.sign = nil, nil -- and every category
 		end
 		ns.RefreshLedger()
 	end
@@ -409,7 +410,7 @@ search:HookScript("OnEnter", function(self)
 	GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
 	GameTooltip:SetText("Search")
 	if ledger.view.mode == "loot" then
-		GameTooltip:AddLine("Type an item name (for example silk) to see which mobs dropped the most of it. Searches the period you picked; choose All time for everything.", 1, 1, 1, true)
+		GameTooltip:AddLine("Type an item name (for example silk) to see which mobs dropped the most of it, or a mob or zone name. Searches the period you picked; choose All time for everything.", 1, 1, 1, true)
 	else
 		GameTooltip:AddLine("Find lines by item, player, sender, zone, quest, category or character. Searches the period you picked; choose All time to search everything.", 1, 1, 1, true)
 	end
@@ -420,12 +421,43 @@ search:HookScript("OnLeave", GameTooltip_Hide)
 -- plain text of a line, for searching (links and colours removed)
 local function PlainText(entry, charKey)
 	local text = (entry.d or "")
+		:gsub("|T.-|t", "") -- coin pictures: their file names matched "silver", "copper", "icon"
 		:gsub("|c[nN][^:]*:", "")
 		:gsub("|c%x%x%x%x%x%x%x%x", "")
 		:gsub("|H.-|h", "")
 		:gsub("|[hr]", "")
 	local char = LedgerDB.chars[charKey]
 	return (text .. " " .. ns.CategoryLabel(entry.c, entry.a) .. " " .. (char and char.name or "")):lower()
+end
+
+-- every word typed must be in the text, in any order ("bar copper" finds Copper Bar)
+local function Match(text, query)
+	for word in query:gmatch("%S+") do
+		if not text:find(word, 1, true) then
+			return false
+		end
+	end
+	return true
+end
+
+-- nothing found: up to two buttons that jump to where the matches are
+local function HintButtons(panel)
+	local buttons = {}
+	for i = 1, 2 do
+		local b = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+		b:SetSize(400, 24)
+		b:SetPoint("CENTER", 0, -30 - (i - 1) * 28)
+		b:SetScript("OnClick", function(self)
+			local view, to = ledger.view, self.target
+			view.mode, view.period, view.char = to.mode, "all", to.char
+			view.mob, view.cat, view.sign = nil, nil, nil
+			view.offset, view.lootOffset = 0, 0
+			ns.RefreshLedger()
+		end)
+		b:Hide()
+		buttons[i] = b
+	end
+	return buttons
 end
 
 local rangeText = ledger:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
@@ -559,6 +591,7 @@ end
 local empty = listPanel:CreateFontString(nil, "OVERLAY", "GameFontDisable")
 empty:SetPoint("CENTER")
 empty:SetText("Nothing recorded for this period yet.")
+local goldHints = HintButtons(listPanel)
 
 -- under the categories: clear old data
 local clearButton = CreateFrame("Button", nil, ledger, "UIPanelButtonTemplate")
@@ -648,6 +681,7 @@ lootPage:SetPoint("BOTTOMRIGHT", -10, 8)
 local lootEmpty = lootPanel:CreateFontString(nil, "OVERLAY", "GameFontDisable")
 lootEmpty:SetPoint("CENTER")
 lootEmpty:SetWidth(420)
+local lootHints = HintButtons(lootPanel)
 
 local lootScroll = CreateFrame("Slider", nil, lootPanel)
 lootScroll:SetOrientation("VERTICAL")
@@ -800,6 +834,30 @@ end
 
 local lootList = {}
 
+-- the mobs that match a search: { kind, key, k, n, s, v, whole }
+-- whole = the mob or its zone matched, not an item, so all its drops are counted
+local function FindLoot(mobs, query)
+	local list = {}
+	for key, t in pairs(mobs) do
+		local place = (ns.MobName(key) .. " " .. ns.MobZone(key)):lower()
+		local whole = Match(place, query)
+		local n, s, v = 0, 0, 0
+		for id, r in pairs(t.i) do
+			local item = ns.LootItem(id)
+			local name = item and item.n and item.n:lower()
+			if name and (Match(name, query) or (not whole and Match(name .. " " .. place, query))) then
+				n, s, v = n + r.n, s + r.s, v + r.v
+			end
+		end
+		if n > 0 then
+			tinsert(list, { kind = "mob", key = key, k = t.k, n = n, s = s, v = v })
+		elseif whole then
+			tinsert(list, { kind = "mob", key = key, k = t.k, n = t.n, s = t.s, v = t.v, whole = true })
+		end
+	end
+	return list
+end
+
 -- build the table and the mob list for this period
 local function BuildLoot(from, to, chars)
 	local view = ledger.view
@@ -829,21 +887,14 @@ local function BuildLoot(from, to, chars)
 	local heads
 	if text ~= "" then
 		-- who drops it
-		for key, t in pairs(mobs) do
-			local n, s, v = 0, 0, 0
-			for id, r in pairs(t.i) do
-				local item = ns.LootItem(id)
-				if item and item.n and item.n:lower():find(text, 1, true) then
-					n, s, v = n + r.n, s + r.s, v + r.v
-				end
-			end
-			if n > 0 then
-				tinsert(list, { kind = "mob", key = key, k = t.k, n = n, s = s, v = v,
-					name = ns.MobName(key) .. "  |cff999999" .. ns.MobZone(key) .. "|r",
-					cols = { tostring(t.k), tostring(n), Rate(n, t.k), ns.Money(v) } })
-			end
+		list = FindLoot(mobs, text)
+		for _, d in ipairs(list) do
+			d.name = ns.MobName(d.key) .. "  |cff999999" .. ns.MobZone(d.key) .. (d.whole and " (all its drops)" or "") .. "|r"
+			d.cols = { tostring(d.k), tostring(d.n), Rate(d.n, d.k), ns.Money(d.v) }
 		end
 		sort(list, function(a, b)
+			if a.whole ~= b.whole then return not a.whole end -- mobs that drop the item first
+			if a.whole and a.k ~= b.k then return a.k > b.k end
 			local ra, rb = a.k >= MIN_CORPSES, b.k >= MIN_CORPSES
 			if ra ~= rb then return ra end
 			local pa, pb = a.n / max(a.k, 1), b.n / max(b.k, 1)
@@ -892,7 +943,7 @@ local function BuildLoot(from, to, chars)
 	for c = 1, 4 do
 		colHeader.cols[c]:SetText(heads[c + 1])
 	end
-	lootEmpty:SetText(text ~= "" and ("No mob dropped \"" .. text .. "\" in this period. Try All time.")
+	lootEmpty:SetText(text ~= "" and ("No item, mob or zone matches \"" .. text .. "\" in this period.")
 		or "No loot recorded for this period yet. Loot a mob and it shows up here.")
 
 	-- left list: mobs, most looted first
@@ -1119,6 +1170,55 @@ end
 
 local cachedEntries
 
+local function FindGold(entries, query)
+	local found, plus, minus = {}, 0, 0
+	for _, item in ipairs(entries) do
+		if Match(PlainText(item[1], item[2]), query) then
+			tinsert(found, item)
+			if item[1].a > 0 then
+				plus = plus + item[1].a
+			else
+				minus = minus - item[1].a
+			end
+		end
+	end
+	return found, plus, minus
+end
+
+-- a search found nothing here: look in All time, then in All characters, in this view
+-- and in the other one, and offer what there is as buttons
+local function UpdateHints(buttons, nothingFound)
+	for _, b in ipairs(buttons) do
+		b:Hide()
+	end
+	local view = ledger.view
+	local query = view.search or ""
+	if query == "" or not nothingFound then
+		return
+	end
+	local used = 0
+	for _, mode in ipairs(view.mode == "loot" and { "loot", "gold" } or { "gold", "loot" }) do
+		for _, char in ipairs(view.char == "all" and { "all" } or { view.char or ns.me, "all" }) do
+			local count
+			if mode == "loot" then
+				count = #FindLoot(ns.LootTotals(0, 2 ^ 31, char ~= "all" and { char } or nil), query)
+			else
+				count = #FindGold(ns.Entries(char == "all" and ns.SortedChars() or { char }, 0, 2 ^ 31), query)
+			end
+			if count > 0 then
+				used = used + 1
+				local b = buttons[used]
+				b.target = { mode = mode, char = char }
+				b:SetText(format("Show %d %s: All time, %s", count,
+					mode == "loot" and (count == 1 and "mob in Loot" or "mobs in Loot") or (count == 1 and "line in Gold" or "lines in Gold"),
+					char == "all" and "all characters" or (ns.Char(char) and ns.Char(char).name or "this character")))
+				b:Show()
+				break
+			end
+		end
+	end
+end
+
 function ns.RefreshLedger(scrollOnly)
 	if not ledger:IsShown() then
 		return
@@ -1155,7 +1255,10 @@ function ns.RefreshLedger(scrollOnly)
 		summaryHover:SetShown(not loot)
 		if loot then
 			-- same picker as Gold: your character, another one, or All characters
-			RefreshLoot(from, to, false, view.char == "all" and nil or chars)
+			local pick = chars
+			if view.char == "all" then pick = nil end
+			RefreshLoot(from, to, false, pick)
+			UpdateHints(lootHints, #lootList == 0)
 			return
 		end
 
@@ -1215,17 +1318,7 @@ function ns.RefreshLedger(scrollOnly)
 		cachedEntries = ns.Entries(chars, from, to, view.cat, view.sign)
 		local filter = view.cat and (" - " .. ns.CategoryLabel(view.cat, view.sign) .. "  |cff999999(click it again to show all)|r") or ""
 		if view.search and view.search ~= "" then
-			local found, plus, minus = {}, 0, 0
-			for _, item in ipairs(cachedEntries) do
-				if PlainText(item[1], item[2]):find(view.search, 1, true) then
-					tinsert(found, item)
-					if item[1].a > 0 then
-						plus = plus + item[1].a
-					else
-						minus = minus - item[1].a
-					end
-				end
-			end
+			local found, plus, minus = FindGold(cachedEntries, view.search)
 			cachedEntries = found
 			filter = filter .. format("  |cffffffff\"%s\": %d found|r", view.search, #found)
 			if #found > 0 then
@@ -1239,10 +1332,11 @@ function ns.RefreshLedger(scrollOnly)
 		scroll:SetShown(maxOffset > 0)
 		view.offset = min(view.offset, maxOffset)
 		scroll:SetValue(view.offset)
+		UpdateHints(goldHints, #cachedEntries == 0)
 	end
 
 	if view.mode == "loot" then
-		RefreshLoot(from, to, true, view.char == "all" and nil or chars)
+		RefreshLoot(from, to, true)
 		return
 	end
 
@@ -1266,7 +1360,7 @@ function ns.RefreshLedger(scrollOnly)
 			row:Hide()
 		end
 	end
-	empty:SetText((view.search and view.search ~= "") and "No lines match your search in this period. Try All time."
+	empty:SetText((view.search and view.search ~= "") and "No lines match your search in this period."
 		or "Nothing recorded for this period yet.")
 	empty:SetShown(#list == 0)
 	pageText:SetText(#list > 0 and format("%d-%d of %d", view.offset + 1, min(view.offset + ROWS, #list), #list) or "")

@@ -131,6 +131,7 @@ function ns.SortedCharKeys()
 	end
 	local chars = TidyBagsData.chars
 	sort(keys, function(a, b)
+		if a == b then return false end
 		if a == ns.me then return true end
 		if b == ns.me then return false end
 		return (chars[a].name or a) < (chars[b].name or b)
