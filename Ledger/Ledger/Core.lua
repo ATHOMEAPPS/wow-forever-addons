@@ -9,6 +9,7 @@
 	    days = { ["2026-11-23"] = { [cat] = { i = income, e = expense } } },   -- fast totals
 	    log  = { { t = time, a = signed copper, c = cat, d = "detail", n = count } }, -- details
 	    counter = { start = time, earned = copper, spent = copper },          -- on-screen counter
+	    runs = { ... },   -- dungeon runs (see Runs.lua)
 	  },
 	  loot = { ... },   -- the loot table, account-wide (see Loot.lua)
 	}
@@ -88,6 +89,8 @@ end
 -- label for income (+) and expense (-) of each category
 ns.Categories = {
 	loot     = { "Loot", "Loot" },
+	group    = { "Group loot", "Group loot" },                       -- your share when someone else loots
+	offline  = { "While Ledger was off", "While Ledger was off" },   -- the balance changed between two sessions
 	quest    = { "Quests", "Quests" },
 	vendor   = { "Vendor sales", "Vendor purchases" },
 	repair   = { "Repairs", "Repairs" },
@@ -110,8 +113,10 @@ function ns.CategoryLabel(cat, amount)
 end
 
 -- loot and vendor sales come in many small bits: merge them into one line
-local MERGE = { loot = true, vendor = true, quest = false }
+local MERGE = { loot = true, group = true, vendor = true }
 local MERGE_SECONDS = 300
+-- in a dungeon your own loot and the group's take turns, so look a few lines back for these
+local MERGE_BACK = { loot = 12, group = 12 }
 
 
 --[[ Characters ]]--
@@ -203,9 +208,17 @@ function ns.Record(amount, cat, detail)
 	end
 
 	-- detail line (merge small repeated bits)
-	local last = char.log[#char.log]
-	if MERGE[cat] and amount > 0 and last and last.c == cat and last.d == detail and last.a > 0
-			and now - last.t < MERGE_SECONDS and DayKey(last.t) == DayKey(now) then
+	local last
+	if MERGE[cat] and amount > 0 then
+		for i = #char.log, max(1, #char.log - (MERGE_BACK[cat] or 0)), -1 do
+			local e = char.log[i]
+			if e.c == cat and e.d == detail and e.a > 0 then
+				last = e
+				break
+			end
+		end
+	end
+	if last and now - last.t < MERGE_SECONDS and DayKey(last.t) == DayKey(now) then
 		last.a = last.a + amount
 		last.n = (last.n or 1) + 1
 		last.t = now
@@ -213,8 +226,8 @@ function ns.Record(amount, cat, detail)
 		tinsert(char.log, { t = now, a = amount, c = cat, d = detail })
 	end
 
-	-- on-screen counter (transfers don't count)
-	if cat ~= "transfer" then
+	-- on-screen counter (transfers, and changes from before you logged in, don't count)
+	if cat ~= "transfer" and cat ~= "offline" then
 		local counter = char.counter
 		if amount > 0 then
 			counter.earned = counter.earned + amount
@@ -226,6 +239,9 @@ function ns.Record(amount, cat, detail)
 	-- coin from a corpse: the loot table credits it to that mob
 	if cat == "loot" and amount > 0 and ns.OnLootCoin then
 		ns.OnLootCoin(amount)
+	end
+	if (cat == "loot" or cat == "group") and amount > 0 and ns.RunCoin then
+		ns.RunCoin(amount)
 	end
 
 	if ns.OnRecorded then
@@ -350,7 +366,7 @@ local function CutKey(cutoff)
 	return cutoff >= NEVER and "9999" or DayKey(cutoff)
 end
 
--- how much would go: gold lines, gold day totals, loot days. Changes nothing.
+-- how much would go: gold lines, gold day totals, loot days, dungeon runs. Changes nothing.
 function ns.CountBefore(cutoff)
 	local cutKey = CutKey(cutoff)
 	local lines, days, lootDays = 0, 0, 0
@@ -365,10 +381,10 @@ function ns.CountBefore(cutoff)
 	if ns.LootCountBefore then
 		lootDays = ns.LootCountBefore(cutKey)
 	end
-	return lines, days, lootDays
+	return lines, days, lootDays, ns.RunCountBefore and ns.RunCountBefore(cutoff) or 0
 end
 
--- remove every gold line, gold day total and loot day before the cutoff, for all characters
+-- remove every gold line, gold day total, loot day and run before the cutoff, for all characters
 function ns.ClearBefore(cutoff)
 	local cutKey = CutKey(cutoff)
 	for _, char in pairs(LedgerDB.chars) do
@@ -383,6 +399,9 @@ function ns.ClearBefore(cutoff)
 	end
 	if ns.LootClearBefore then
 		ns.LootClearBefore(cutKey)
+	end
+	if ns.RunClearBefore then
+		ns.RunClearBefore(cutoff)
 	end
 	if ns.OnRecorded then
 		ns.OnRecorded()

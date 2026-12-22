@@ -97,18 +97,17 @@ ns.On("PLAYER_LOGIN", function()
 	end, "Put the counter back at the top middle of the screen.")
 
 	Header("Ledger")
+	-- the options window stays open behind it: closing it from addon code can block the
+	-- player's own clicks later (HideUIPanel, see the TidyBags handoff, rule 7)
 	Button("Ledger", "Open Ledger", function()
-		if SettingsPanel and SettingsPanel:IsShown() and HideUIPanel then
-			HideUIPanel(SettingsPanel)
-		end
-		ns.ToggleLedger()
+		ns.OpenLedger("gold")
 	end, "See where your gold came from and went, by day, week and month. Same as /ledger.")
 	Button("Loot table", "Open Loot", function()
-		if SettingsPanel and SettingsPanel:IsShown() and HideUIPanel then
-			HideUIPanel(SettingsPanel)
-		end
-		SlashCmdList.LEDGER("loot")
+		ns.OpenLedger("loot")
 	end, "What mobs dropped, what it sold for, and who drops the most of an item. Same as /ledger loot.")
+	Button("Dungeon runs", "Open Runs", function()
+		ns.OpenLedger("runs")
+	end, "How long each dungeon took and what it was worth. Same as /ledger runs.")
 
 	Header("Saved data")
 	Button("Clear old data", "Clear...", function()

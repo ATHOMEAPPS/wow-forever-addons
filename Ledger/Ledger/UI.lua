@@ -2,7 +2,7 @@
 	Ledger - UI.lua
 	1. The on-screen counter ("coin earned" since you pressed reset).
 	2. The Ledger window: pick a character and a period, see totals per category
-	   and every line with its details.
+	   and every line with its details. Loot and Runs are views in the same window.
 ]]
 
 local ADDON, ns = ...
@@ -328,9 +328,9 @@ do
 	grip:SetScript("OnLeave", GameTooltip_Hide)
 end
 
--- mode: "gold" (where gold came from and went) or "loot" (the loot table)
+-- mode: "gold" (where gold came from and went), "loot" (the loot table) or "runs" (dungeons)
 ledger.view = { char = nil, period = "today", cat = nil, sign = nil, offset = 0,
-	mode = "gold", mob = nil, lootOffset = 0, mobOffset = 0 }
+	mode = "gold", mob = nil, dungeon = nil, lootOffset = 0, mobOffset = 0 }
 
 local title = ledger:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
 title:SetPoint("TOPLEFT", 14, -12)
@@ -339,17 +339,18 @@ title:SetText("Ledger")
 local close = CreateFrame("Button", nil, ledger, "UIPanelCloseButton")
 close:SetPoint("TOPRIGHT", 2, 2)
 
--- Gold / Loot buttons
+-- Gold / Loot / Runs buttons
 local modeButtons = {}
 do
 	local last = title
-	for _, m in ipairs({ { "gold", "Gold" }, { "loot", "Loot" } }) do
+	for _, m in ipairs({ { "gold", "Gold" }, { "loot", "Loot" }, { "runs", "Runs" } }) do
 		local b = CreateFrame("Button", nil, ledger, "UIPanelButtonTemplate")
 		b:SetSize(64, 22)
 		b:SetText(m[2])
 		b:SetPoint("LEFT", last, "RIGHT", last == title and 14 or 2, 0)
 		b:SetScript("OnClick", function()
 			ledger.view.mode = m[1]
+			ledger.view.lootOffset, ledger.view.mobOffset = 0, 0 -- Loot and Runs share their lists
 			ns.RefreshLedger()
 		end)
 		modeButtons[m[1]] = b
@@ -360,7 +361,7 @@ end
 -- character picker
 local charButton = CreateFrame("Button", nil, ledger, "UIPanelButtonTemplate")
 charButton:SetSize(170, 22)
-charButton:SetPoint("LEFT", modeButtons.loot, "RIGHT", 12, 0)
+charButton:SetPoint("LEFT", modeButtons.runs, "RIGHT", 12, 0)
 
 -- period buttons
 local periodButtons = {}
@@ -400,7 +401,7 @@ search:HookScript("OnTextChanged", function(self)
 		ledger.view.offset = 0
 		ledger.view.lootOffset = 0
 		if text ~= "" then
-			ledger.view.mob = nil -- searching an item looks at every mob
+			ledger.view.mob, ledger.view.dungeon = nil, nil -- searching an item looks at every mob
 			ledger.view.cat, ledger.view.sign = nil, nil -- and every category
 		end
 		ns.RefreshLedger()
@@ -411,6 +412,8 @@ search:HookScript("OnEnter", function(self)
 	GameTooltip:SetText("Search")
 	if ledger.view.mode == "loot" then
 		GameTooltip:AddLine("Type an item name (for example silk) to see which mobs dropped the most of it, or a mob or zone name. Searches the period you picked; choose All time for everything.", 1, 1, 1, true)
+	elseif ledger.view.mode == "runs" then
+		GameTooltip:AddLine("Find runs by dungeon or character. Searches the period you picked; choose All time for everything.", 1, 1, 1, true)
 	else
 		GameTooltip:AddLine("Find lines by item, player, sender, zone, quest, category or character. Searches the period you picked; choose All time to search everything.", 1, 1, 1, true)
 	end
@@ -637,6 +640,12 @@ for i = 1, MOB_ROWS do
 	row.selected:SetColorTexture(1, 0.82, 0, 0.15)
 	row:SetScript("OnClick", function(self)
 		local view = ledger.view
+		if view.mode == "runs" then
+			view.dungeon = (self.dungeon ~= view.dungeon) and self.dungeon or nil
+			view.lootOffset = 0
+			ns.RefreshLedger()
+			return
+		end
 		view.mob = (self.mob ~= view.mob) and self.mob or nil
 		view.lootOffset = 0
 		if view.mob and view.search and view.search ~= "" then
@@ -645,6 +654,10 @@ for i = 1, MOB_ROWS do
 		ns.RefreshLedger()
 	end)
 	row:SetScript("OnEnter", function(self)
+		if self.dungeon then
+			ns.DungeonTooltip(self)
+			return
+		end
 		if not self.mob then
 			return
 		end
@@ -767,6 +780,10 @@ for i = 1, ROWS do
 			ledger.view.lootOffset = 0
 			search:SetText("")
 			ns.RefreshLedger()
+		elseif d.kind == "run" then
+			ledger.view.dungeon = (d.run.z ~= ledger.view.dungeon) and d.run.z or nil
+			ledger.view.lootOffset = 0
+			ns.RefreshLedger()
 		end
 	end)
 	row:SetScript("OnEnter", function(self)
@@ -793,6 +810,15 @@ for i = 1, ROWS do
 				GameTooltip:AddDoubleLine(i == 1 and "Dropped most by" or " ", ns.MobName(top[1]) .. " (" .. top[2] .. ")", 0.8, 0.8, 0.8, 1, 1, 1)
 			end
 			GameTooltip:AddLine("Click: who drops it", 0.6, 0.8, 1)
+		elseif d.kind == "run" then
+			local run = d.run
+			GameTooltip:SetText(run.z)
+			GameTooltip:AddLine(ns.ClassColored(ns.Char(d.char)) .. "  " .. date("%Y-%m-%d %H:%M", run.t), 0.7, 0.7, 0.7)
+			GameTooltip:AddDoubleLine("Time inside", Duration(d.seconds) .. (d.now and " so far (still inside)" or ""), 0.8, 0.8, 0.8, 1, 1, 1)
+			GameTooltip:AddDoubleLine("Coin (yours + group share)", ns.Money(run.c), 0.8, 0.8, 0.8, 1, 1, 1)
+			GameTooltip:AddDoubleLine("Items taken", run.n .. " (vendor " .. ns.Money(run.v) .. ")", 0.8, 0.8, 0.8, 1, 1, 1)
+			GameTooltip:AddDoubleLine("Corpses you looted", tostring(run.k), 0.8, 0.8, 0.8, 1, 1, 1)
+			GameTooltip:AddLine("Click: only this dungeon / all of them", 0.6, 0.8, 1)
 		else
 			GameTooltip:SetText(ns.MobName(d.key))
 			if ns.MobZone(d.key) ~= "" then
@@ -958,6 +984,7 @@ local function BuildLoot(from, to, chars)
 	view.mobOffset = min(view.mobOffset, max(0, #mobList + 1 - MOB_ROWS))
 	for i, row in ipairs(mobRows) do
 		local index = view.mobOffset + i - 1 -- 0 = "All mobs"
+		row.dungeon = nil
 		if index == 0 then
 			row.mob, row.data = nil, nil
 			row.label:SetText("|cffffd100All mobs|r")
@@ -977,6 +1004,100 @@ local function BuildLoot(from, to, chars)
 		end
 	end
 	return list
+end
+
+-- 3b. Runs view: the same two lists, filled with dungeons (left) and runs (right).
+-- Worth = coin + the vendor price of the items taken.
+local function PerHour(worth, seconds)
+	return seconds >= 60 and ns.Money(worth / seconds * 3600) or "-"
+end
+
+local function BuildRuns(from, to, chars)
+	local view = ledger.view
+	local text = view.search or ""
+	local dungeons, names, list = {}, {}, {}
+	local count, seconds, coin, value = 0, 0, 0, 0
+	local runs = ns.Runs(chars, from, to)
+	if view.dungeon then
+		-- another period or character without that dungeon: show all of them again
+		local here = false
+		for _, item in ipairs(runs) do
+			here = here or item[1].z == view.dungeon
+		end
+		if not here then
+			view.dungeon = nil
+		end
+	end
+	for _, item in ipairs(runs) do
+		local run, charKey, inside, now = item[1], item[2], item[3], item[4]
+		local char = ns.Char(charKey)
+		if Match((run.z .. " " .. (char and char.name or "")):lower(), text) then
+			local d = dungeons[run.z]
+			if not d then
+				d = { count = 0, seconds = 0, coin = 0, value = 0 }
+				dungeons[run.z] = d
+				tinsert(names, run.z)
+			end
+			d.count, d.seconds = d.count + 1, d.seconds + inside
+			d.coin, d.value = d.coin + run.c, d.value + run.v
+			if not view.dungeon or view.dungeon == run.z then
+				count, seconds, coin, value = count + 1, seconds + inside, coin + run.c, value + run.v
+				tinsert(list, { kind = "run", run = run, char = charKey, seconds = inside, now = now,
+					name = "|cff999999" .. date("%b %d %H:%M", run.t) .. "|r  " .. run.z
+						.. (#chars > 1 and char and ("  " .. ns.ClassColored({ name = char.short or char.name, class = char.class })) or ""),
+					-- green time = still going on
+					cols = { (now and "|cff40ff40" or "|cffffffff") .. Duration(inside) .. "|r", tostring(run.k), ns.Money(run.c + run.v), PerHour(run.c + run.v, inside) } })
+			end
+		end
+	end
+	summary:SetText(format("|cffffd100Runs|r %d     |cffffd100Time inside|r %s     |cffffd100Coin|r %s     |cffffd100Items|r ~%s |cff999999(vendor price)|r     |cff40ff40Per hour|r %s",
+		count, Duration(seconds), ns.Money(coin), ns.Money(value), PerHour(coin + value, seconds)))
+	if view.dungeon and count > 0 then
+		lootHeader:SetText(format("%s: %d %s, on average %s and worth %s  |cff999999(click it again to show all)|r", view.dungeon,
+			count, count == 1 and "run" or "runs", Duration(seconds / count), ns.Money((coin + value) / count)))
+	else
+		lootHeader:SetText("Dungeon runs  |cff999999(worth = coin + vendor price of the items you took; the auction house can pay more)|r")
+	end
+	for c, head in ipairs({ "Time", "Looted", "Worth", "Worth / hour" }) do
+		colHeader.cols[c]:SetText(head)
+	end
+	colHeader.name:SetText("Run  (click: only this dungeon)")
+	lootEmpty:SetText(text ~= "" and ("No run matches \"" .. text .. "\" in this period.")
+		or "No dungeon runs in this period. Runs are recorded from Ledger 2.5 on: walk into a dungeon and it shows up here.")
+
+	-- left list: dungeons, best per hour first
+	local function Rate(d)
+		return (d.coin + d.value) / max(d.seconds, 60)
+	end
+	sort(names, function(a, b)
+		local ra, rb = Rate(dungeons[a]), Rate(dungeons[b])
+		if ra ~= rb then return ra > rb end
+		return a < b
+	end)
+	view.mobOffset = min(view.mobOffset, max(0, #names + 1 - MOB_ROWS))
+	for i, row in ipairs(mobRows) do
+		local index = view.mobOffset + i - 1 -- 0 = "All dungeons"
+		local name = names[index]
+		row.mob, row.dungeon, row.data = nil, name, name and dungeons[name]
+		row.label:SetText(index == 0 and "|cffffd100All dungeons|r" or name or "")
+		row.count:SetText(name and tostring(dungeons[name].count) or "")
+		row.selected:SetShown(view.dungeon == name)
+		row:SetShown(index == 0 or name ~= nil)
+	end
+	return list
+end
+
+function ns.DungeonTooltip(row)
+	local d = row.data
+	GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
+	GameTooltip:SetText(row.dungeon)
+	GameTooltip:AddDoubleLine("Runs", tostring(d.count), 0.8, 0.8, 0.8, 1, 1, 1)
+	GameTooltip:AddDoubleLine("Average time", Duration(d.seconds / d.count), 0.8, 0.8, 0.8, 1, 1, 1)
+	GameTooltip:AddDoubleLine("Average coin", ns.Money(d.coin / d.count), 0.8, 0.8, 0.8, 1, 1, 1)
+	GameTooltip:AddDoubleLine("Average items (vendor)", ns.Money(d.value / d.count), 0.8, 0.8, 0.8, 1, 1, 1)
+	GameTooltip:AddDoubleLine("Worth / hour", PerHour(d.coin + d.value, d.seconds), 0.8, 0.8, 0.8, 1, 1, 1)
+	GameTooltip:AddLine("Click to see only this dungeon.", 0.6, 0.8, 1)
+	GameTooltip:Show()
 end
 
 local function ShowLootRows()
@@ -1000,7 +1121,7 @@ end
 
 local function RefreshLoot(from, to, scrollOnly, chars)
 	if not scrollOnly then
-		lootList = BuildLoot(from, to, chars)
+		lootList = (ledger.view.mode == "runs" and BuildRuns or BuildLoot)(from, to, chars)
 		local maxOffset = max(0, #lootList - ROWS)
 		lootScroll:SetMinMaxValues(0, maxOffset)
 		lootScroll:SetShown(maxOffset > 0)
@@ -1031,7 +1152,7 @@ do
 	local sub = clearFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	sub:SetPoint("TOP", t, "BOTTOM", 0, -6)
 	sub:SetWidth(380)
-	sub:SetText("Pick how much to keep. This is for every character, and covers gold lines, gold totals and the loot table.")
+	sub:SetText("Pick how much to keep. This is for every character, and covers gold lines, gold totals, the loot table and dungeon runs.")
 end
 
 local clearInfo = clearFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
@@ -1063,15 +1184,15 @@ for i, choice in ipairs(ns.ClearChoices) do
 			MarkSelected(other, other == b)
 		end
 		local cutoff = ns.ClearCutoff(choice.months)
-		local lines, days, lootDays = ns.CountBefore(cutoff)
+		local lines, days, lootDays, runs = ns.CountBefore(cutoff)
 		local what = choice.months == 0 and "|cffff5050Everything|r will be removed"
 			or ("Everything before |cffffd100" .. date("%B %d, %Y", cutoff) .. "|r will be removed")
-		if lines + days + lootDays == 0 then
+		if lines + days + lootDays + runs == 0 then
 			clearInfo:SetText(what .. ":\n\nnothing is that old yet.")
 			clearYes:Disable()
 		else
-			clearInfo:SetText(format("%s:\n%d gold lines, %d days of gold totals, %d days of loot table.\n|cffff7070All time totals go down by that much. This can't be undone.|r\nThe coin earned counter isn't changed.",
-				what, lines, days, lootDays))
+			clearInfo:SetText(format("%s:\n%d gold lines, %d days of gold totals, %d days of loot table, %d dungeon runs.\n|cffff7070All time totals go down by that much. This can't be undone.|r\nThe coin earned counter isn't changed.",
+				what, lines, days, lootDays, runs))
 			clearYes:Enable()
 		end
 	end)
@@ -1083,9 +1204,9 @@ clearYes:SetScript("OnClick", function()
 		return
 	end
 	local cutoff = ns.ClearCutoff(clearChoice.months)
-	local lines, days, lootDays = ns.CountBefore(cutoff)
+	local lines, days, lootDays, runs = ns.CountBefore(cutoff)
 	ns.ClearBefore(cutoff)
-	ns.Print(format("cleared %d gold lines, %d days of gold totals and %d days of loot table.", lines, days, lootDays))
+	ns.Print(format("cleared %d gold lines, %d days of gold totals, %d days of loot table and %d dungeon runs.", lines, days, lootDays, runs))
 	clearFrame:Hide()
 end)
 
@@ -1154,7 +1275,7 @@ end)
 summaryHover:SetScript("OnLeave", GameTooltip_Hide)
 
 ns.On("PLAYER_MONEY", function()
-	if ledger:IsShown() and ledger.view.mode ~= "loot" and goldSummary then
+	if ledger:IsShown() and ledger.view.mode == "gold" and goldSummary then
 		summary:SetText(goldSummary .. OnHandText() .. (goldMoved or ""))
 	end
 end)
@@ -1243,8 +1364,8 @@ function ns.RefreshLedger(scrollOnly)
 			rangeText:SetText("since install")
 		end
 
-		-- Gold or Loot
-		local loot = view.mode == "loot"
+		-- Gold, or one of the two table views (Loot, Runs)
+		local loot = view.mode ~= "gold"
 		for key, b in pairs(modeButtons) do
 			MarkSelected(b, key == view.mode)
 		end
@@ -1256,9 +1377,9 @@ function ns.RefreshLedger(scrollOnly)
 		if loot then
 			-- same picker as Gold: your character, another one, or All characters
 			local pick = chars
-			if view.char == "all" then pick = nil end
+			if view.char == "all" and view.mode == "loot" then pick = nil end
 			RefreshLoot(from, to, false, pick)
-			UpdateHints(lootHints, #lootList == 0)
+			UpdateHints(lootHints, #lootList == 0 and view.mode == "loot")
 			return
 		end
 
@@ -1335,7 +1456,7 @@ function ns.RefreshLedger(scrollOnly)
 		UpdateHints(goldHints, #cachedEntries == 0)
 	end
 
-	if view.mode == "loot" then
+	if view.mode ~= "gold" then
 		RefreshLoot(from, to, true)
 		return
 	end
@@ -1388,6 +1509,24 @@ function ns.ToggleLedger()
 	ledger:SetShown(not ledger:IsShown())
 end
 
+-- from the options page: in front of the options window, which stays open
+function ns.OpenLedger(mode)
+	ledger.view.mode = mode
+	if SettingsPanel and SettingsPanel:IsShown() then
+		ledger:SetFrameStrata("DIALOG")
+	end
+	ledger:Show()
+	ns.RefreshLedger()
+end
+ledger:SetScript("OnHide", function(self)
+	self:SetFrameStrata("HIGH")
+end)
+
+-- the addon list button at the minimap (## AddonCompartmentFunc in the toc)
+function Ledger_OnAddonCompartmentClick()
+	ns.ToggleLedger()
+end
+
 
 --[[ Startup and commands ]]--
 
@@ -1427,8 +1566,8 @@ SlashCmdList.LEDGER = function(msg)
 		else
 			ns.ToggleLedger()
 		end
-	elseif cmd == "loot" then
-		ledger.view.mode = "loot"
+	elseif cmd == "loot" or cmd == "runs" then
+		ledger.view.mode = cmd
 		ledger:Show()
 		ns.RefreshLedger()
 	elseif cmd == "clear" then
@@ -1460,6 +1599,7 @@ SlashCmdList.LEDGER = function(msg)
 		print("  /ledger           - open or close the Ledger")
 		print("  /ledger gold      - open the gold view")
 		print("  /ledger loot      - open the loot table")
+		print("  /ledger runs      - open your dungeon runs")
 		print("  /ledger clear     - clear old data")
 		print("  /ledger counter   - show or hide the on-screen counter")
 		print("  /ledger reset     - reset the counter")

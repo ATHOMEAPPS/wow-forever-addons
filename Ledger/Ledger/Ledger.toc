@@ -1,13 +1,15 @@
 ## Interface: 16001
 ## Title: Ledger
 ## IconTexture: Interface\AddOns\Ledger\icon
-## Notes: Your own gold accounting: where every coin came from and went, by day, week and month, for all characters. A loot table: what each mob dropped, what it sold for, and who drops the most of an item. Plus an on-screen "coin earned" counter for farming. Made for the Family.
+## Notes: Your own gold accounting: where every coin came from and went, by day, week and month, for all characters. A loot table: what each mob dropped, what it sold for, and who drops the most of an item. Dungeon runs: how long each took and what it was worth. Plus an on-screen "coin earned" counter for farming. Made for the Family.
 ## Author: Claude and EonJoe
-## Version: 2.4
+## Version: 2.5
+## AddonCompartmentFunc: Ledger_OnAddonCompartmentClick
 ## SavedVariables: LedgerDB
 
 Core.lua
 Tracker.lua
 Loot.lua
+Runs.lua
 UI.lua
 Options.lua

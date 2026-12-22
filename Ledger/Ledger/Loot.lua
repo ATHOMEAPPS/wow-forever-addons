@@ -42,7 +42,7 @@ local db
 local nameCache = {}      -- npcID -> name, seen on target / mouseover / nameplates
 local seenCorpses = {}    -- corpse GUID -> true (this session): a 2nd open (skinning) isn't a new kill
 local session             -- the loot window being looted now
-local lastCoin            -- { mob = key, t = GetTime() }
+local coins = {}          -- coin you took that no gold change has matched yet, oldest first: { mob = key, t = GetTime() }
 
 local function Secret(v)
 	return issecretvalue and issecretvalue(v) or false
@@ -57,13 +57,13 @@ end
 
 --[[ Who is this? ]]--
 
--- GUID -> kind ("Creature", "GameObject" ...), npc ID
+-- GUID -> kind ("Creature", "GameObject" ...), npc ID, which copy of the dungeon or zone
 local function ParseGUID(guid)
 	if not guid or Secret(guid) or type(guid) ~= "string" then
 		return nil
 	end
-	local kind, _, _, _, _, id = strsplit("-", guid)
-	return kind, id
+	local kind, _, _, _, copy, id = strsplit("-", guid)
+	return kind, id, copy
 end
 
 local function IsCreature(kind)
@@ -213,7 +213,7 @@ ns.On("LOOT_SLOT_CLEARED", function(_, slot)
 		-- coin arrives before the window closes: remember whose it is now
 		if info.type == SLOT_MONEY and not session.fromItem and db then
 			local src = info.sources[1]
-			lastCoin = { mob = src and (src.key or MobKey(src.guid)) or "?", t = GetTime() }
+			tinsert(coins, { mob = src and (src.key or MobKey(src.guid)) or "?", t = GetTime() })
 		end
 	end
 end)
@@ -232,6 +232,7 @@ function Commit()
 	local day = ns.DayKey(time())
 	local me = Me()
 	local counted = {}
+	local runCorpses, runItems, runValue = 0, 0, 0 -- for the dungeon run (Runs.lua)
 
 	local function Mob(key)
 		return MobRecord(day, me, key)
@@ -249,6 +250,12 @@ function Commit()
 			if not counted[id] and not (src.guid and seenCorpses[src.guid]) then
 				counted[id] = true
 				Mob(key).k = Mob(key).k + 1
+				if creature then
+					runCorpses = runCorpses + 1
+					if ns.RunCopy then
+						ns.RunCopy((select(3, ParseGUID(src.guid))))
+					end
+				end
 			end
 			if src.guid then
 				seenCorpses[src.guid] = true
@@ -273,6 +280,8 @@ function Commit()
 				local rec = Mob(key).i[info.id] or { n = 0, s = 0, v = 0 }
 				Mob(key).i[info.id] = rec
 				rec.n = rec.n + count
+				runItems = runItems + count
+				runValue = runValue + count * (item.p or 0)
 
 				-- waiting to be sold
 				local lots = db.unsold[info.id] or {}
@@ -290,6 +299,9 @@ function Commit()
 			end
 		end
 	end
+	if ns.RunLoot then
+		ns.RunLoot(runCorpses, runItems, runValue)
+	end
 	if ns.RefreshLedger then
 		ns.RefreshLedger()
 	end
@@ -299,15 +311,24 @@ ns.On("LOOT_CLOSED", function()
 	Commit()
 end)
 
+-- did you just take coin from a corpse that hasn't been matched to a gold change yet?
+-- (in a group this tells your own loot from your share of someone else's)
+function ns.OwnCoin()
+	while coins[1] and GetTime() - coins[1].t > COIN_SECONDS do
+		tremove(coins, 1)
+	end
+	return coins[1] ~= nil
+end
+
 -- coin: Core's ns.Record calls this for every "loot" gold change
 function ns.OnLootCoin(amount)
-	if not db or not lastCoin or GetTime() - lastCoin.t > COIN_SECONDS then
+	if not db or not ns.OwnCoin() then
 		return
 	end
-	local m = MobRecord(ns.DayKey(time()), Me(), lastCoin.mob)
+	local from = tremove(coins, 1).mob
+	local m = MobRecord(ns.DayKey(time()), Me(), from)
 	m.c = (m.c or 0) + amount
-	Debug(" coin", amount, "from", lastCoin.mob)
-	lastCoin = nil
+	Debug(" coin", amount, "from", from)
 end
 
 

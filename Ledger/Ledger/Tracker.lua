@@ -157,13 +157,29 @@ local function Zone()
 end
 ns.Zone = Zone
 
+-- Coin from a corpse: yours, or your share when someone in the group looted?
+-- Your own coin always comes with a coin slot you just took (Loot.lua). Checked on
+-- saved data: outside dungeons most loot coin has one (often all), in dungeons under half.
+local function InGroup()
+	return IsInGroup and IsInGroup() and true or false
+end
+local function MyCoin()
+	return not InGroup() or (ns.OwnCoin and ns.OwnCoin()) or false
+end
+local function CoinLine()
+	if MyCoin() then
+		return "loot", "Loot: " .. Zone()
+	end
+	return "group", "Group loot: " .. Zone()
+end
+
 -- no claim matched: guess from what's open
 local function FromContext(delta)
 	local plus = delta > 0
 	if IsOpen("trade") then
 		return "trade", "Trade with " .. (tradePartner or "?")
-	elseif plus and contexts.loot == true then
-		return "loot", "Loot: " .. Zone() -- a corpse is open right now
+	elseif plus and contexts.loot == true and MyCoin() then
+		return CoinLine() -- a corpse is open right now
 	elseif IsOpen("mail") then
 		if plus then
 			return "mail", "Mail"
@@ -178,8 +194,8 @@ local function FromContext(delta)
 		return "vendor", plus and "Sold items" or "Bought from vendor"
 	elseif IsOpen("quest") and plus then
 		return "quest", "Quest reward"
-	elseif IsOpen("loot") and plus then
-		return "loot", "Loot: " .. Zone()
+	elseif IsOpen("loot") and plus and MyCoin() then
+		return CoinLine()
 	elseif IsOpen("taxi") and not plus then
 		return "taxi", "Flight"
 	elseif IsOpen("trainer") and not plus then
@@ -193,6 +209,9 @@ local function FromContext(delta)
 		return "other", plus and "Guild bank" or "Guild bank purchase"
 	elseif IsOpen("bank") then
 		return "other", plus and "Bank" or "Bank purchase (bag slot or tab)"
+	end
+	if plus and InGroup() then
+		return CoinLine() -- someone else in the group looted
 	end
 	return "other", (plus and "Other income: " or "Other expense: ") .. Zone()
 end
@@ -217,6 +236,8 @@ local function Classify(delta)
 			for _, e in ipairs(claim.entries) do
 				ns.Record(e[1], e[2], e[3])
 			end
+		elseif claim.cat == "coin" then
+			ns.Record(delta, CoinLine())
 		else
 			ns.Record(delta, claim.cat, claim.detail)
 		end
@@ -234,12 +255,8 @@ end
 local flusher = CreateFrame("Frame")
 flusher:Hide()
 flusher.wait = 0
-flusher:SetScript("OnUpdate", function(self, elapsed)
-	self.wait = self.wait - elapsed
-	if self.wait > 0 then
-		return
-	end
-	self:Hide()
+local function Flush()
+	flusher:Hide()
 	local list = pending
 	pending = {}
 	for _, delta in ipairs(list) do
@@ -248,13 +265,38 @@ flusher:SetScript("OnUpdate", function(self, elapsed)
 			ns.Error("Classify", err)
 		end
 	end
+end
+flusher:SetScript("OnUpdate", function(self, elapsed)
+	self.wait = self.wait - elapsed
+	if self.wait <= 0 then
+		Flush()
+	end
 end)
+-- logging out or /reload within that half second lost the line (char.money was already new)
+ns.On("PLAYER_LOGOUT", Flush)
 
-ns.On("PLAYER_MONEY", function()
-	local money = GetMoney()
+-- The first balance of this session. If it isn't what this character had when Ledger
+-- last saw them (Ledger was off, or the game crashed and lost that session), the
+-- difference gets its own line, so the lines keep adding up to the gold you have.
+-- sure: looked again after a few seconds, so 0 can be believed for a new character
+local function StartFrom(money, sure)
+	local char = ns.Char()
+	if not char then
+		return
+	end
+	local saved = char.money
+	if money == 0 and saved ~= 0 and (saved or not sure) then
+		return -- not loaded yet: never start from 0
+	end
+	lastMoney, char.money = money, money
+	if saved and saved ~= money then
+		ns.Record(money - saved, "offline", "Changed while Ledger was off")
+	end
+end
+
+local function MoneyIs(money)
 	if not lastMoney then
-		-- no trusted starting point yet: just take this one, record nothing
-		lastMoney = money
+		StartFrom(money)
 		return
 	end
 	local delta = money - lastMoney
@@ -267,21 +309,31 @@ ns.On("PLAYER_MONEY", function()
 		flusher.wait = 0.5
 		flusher:Show()
 	end
+end
+
+ns.On("PLAYER_MONEY", function()
+	MoneyIs(GetMoney())
 end)
 
 -- Starting balance guard: GetMoney() can be 0 early at login, and a 0 starting
--- point would record the whole balance as income. Never start from 0 when this
--- character is known to have gold; wait for the next real value instead.
+-- point would record the whole balance as income. Don't start from 0 unless this
+-- character is known to have none; look again a little later instead.
 ns.On("PLAYER_ENTERING_WORLD", function()
 	local money = GetMoney()
-	local char = ns.Char()
-	if money == 0 and char and (char.money or 0) > 0 then
-		lastMoney = nil
+	if lastMoney then
+		-- a loading screen: gold that changed during it was silently dropped before 2.5
+		if money > 0 then
+			MoneyIs(money)
+		end
 		return
 	end
-	lastMoney = money
-	if char then
-		char.money = money
+	StartFrom(money)
+	if not lastMoney and C_Timer and C_Timer.After then
+		C_Timer.After(5, function()
+			if not lastMoney then
+				StartFrom(GetMoney(), true)
+			end
+		end)
 	end
 end)
 
@@ -326,8 +378,9 @@ do
 end
 
 -- "You loot 3 Silver" / "Your share of the loot is ..." (text not read: it can be secret)
+-- "coin" = yours or the group's: decided when the gold is matched (CoinLine)
 ns.On("CHAT_MSG_MONEY", function()
-	Claim(nil, 1, "loot", "Loot: " .. Zone(), 3)
+	Claim(nil, 1, "coin", nil, 3)
 end)
 
 
@@ -430,6 +483,16 @@ if TakeInboxMoney then
 end
 if AutoLootMailItem then
 	SafeHook("AutoLootMailItem", MailClaim)
+end
+
+-- taking an item sent C.O.D. costs gold; without this it was recorded as postage
+if TakeInboxItem then
+	SafeHook("TakeInboxItem", function(index)
+		local _, _, sender, subject, _, cod = GetInboxHeaderInfo(index)
+		if cod and cod > 0 then
+			Claim(-cod, -1, "mail", "C.O.D. to " .. (sender or "?") .. ((subject and subject ~= "") and (": " .. subject) or ""), 30)
+		end
+	end)
 end
 
 -- sending: gold now goes through a confirmation, so match on the exact amount later
