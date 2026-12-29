@@ -1,0 +1,26 @@
+TidyMail 1.2.2 - install on another computer
+==========================================
+Made for the Family, by Claude and EonJoe.
+
+Works on: the World of Warcraft "_forever_" client (interface 16001).
+
+1. Close World of Warcraft.
+
+2. Copy the whole "TidyMail" folder (next to this file, with
+   TidyMail.toc, Book.lua, Panel.lua, Inbox.lua and Mail.lua inside) into:
+
+     C:\Program Files (x86)\World of Warcraft\_forever_\Interface\AddOns\
+
+   (Or unzip TidyMail.zip into that AddOns folder.)
+
+3. Start WoW. At character select click "AddOns" and turn ON TidyMail.
+
+4. At a mailbox, click the "Contacts" tab next to Inbox and Send Mail.
+
+Notes
+-----
+- New, and not fully tested yet. Check the recipient's full name before
+  you send gold or items.
+- Your contacts and sent list stay on your own computer.
+- /tidymail opens your contacts; /tidymail help lists the commands.
+- README.txt in the TidyMail folder explains everything.

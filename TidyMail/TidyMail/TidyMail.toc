@@ -1,0 +1,12 @@
+## Interface: 16001
+## Title: TidyMail
+## Notes: Offline contacts, inbox selection, search and sent history inside the Forever mailbox. Made for the Family.
+## Version: 1.2.2
+## Author: Claude and EonJoe
+## IconTexture: Interface\Icons\INV_Letter_15
+## SavedVariables: TidyMailDB
+
+Book.lua
+Panel.lua
+Inbox.lua
+Mail.lua
