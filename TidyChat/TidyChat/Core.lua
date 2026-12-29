@@ -225,7 +225,6 @@ end
 --[[ AFK and capture ]]--
 
 ns.isAway = false
-local pending = 0       -- secret messages waiting for lockdown to end
 local recoverTicker
 local CheckAFK
 ns.afkState = "unknown" -- what the last check saw: "afk", "back" or "hidden" (secret)
@@ -255,8 +254,26 @@ local function Away()
 	return TidyChatDB.away
 end
 
+local function StopRecovery()
+	if recoverTicker then
+		recoverTicker:Cancel()
+		recoverTicker = nil
+	end
+end
+
+function ns.ClearAway()
+	TidyChatDB.away = nil
+	if ns.newAwayMessages ~= nil then
+		ns.newAwayMessages = 0
+	end
+	StopRecovery()
+	if ns.RefreshAway then ns.RefreshAway() end
+	if ns.UpdateNotice then ns.UpdateNotice() end
+end
+
 local function StartAway()
 	ns.isAway = true
+	ns.newAwayMessages = 0
 	local old = TidyChatDB.away
 	if old and old.list and #old.list > 0 then
 		old.stop = nil -- not cleared yet: keep adding to the same list
@@ -275,15 +292,14 @@ end
 local function EndAway()
 	ns.isAway = false
 	local away = Away()
-	if not away then
-		return
+	if away then
+		away.stop = time()
 	end
-	away.stop = time()
-	ns.Log("back: " .. #away.list .. " saved")
+	ns.Log("back: " .. ns.newAwayMessages .. " saved")
 	if ns.UpdateNotice then
 		ns.UpdateNotice()
 	end
-	if #away.list > 0 and TidyChatDB.settings.showWhenBack and ns.ShowAway then
+	if ns.newAwayMessages > 0 and TidyChatDB.settings.showWhenBack and ns.ShowAway then
 		ns.ShowAway()
 	end
 end
@@ -330,11 +346,7 @@ local function Recover()
 			end
 		end
 	end
-	pending = 0
-	if recoverTicker then
-		recoverTicker:Cancel()
-		recoverTicker = nil
-	end
+	StopRecovery()
 	if ns.RefreshAway then
 		ns.RefreshAway()
 	end
@@ -360,7 +372,6 @@ local function Capture(kind, text, sender, lineID, guid, bnSenderID)
 		entry.text = "(message during combat; waiting)"
 		if type(lineID) == "number" and not IsSecret(lineID) then
 			entry.line = lineID
-			pending = pending + 1
 			if not recoverTicker and C_Timer and C_Timer.NewTicker then
 				recoverTicker = C_Timer.NewTicker(2, Recover)
 			end
@@ -391,6 +402,7 @@ local function Capture(kind, text, sender, lineID, guid, bnSenderID)
 	end
 
 	tinsert(away.list, entry)
+	ns.newAwayMessages = ns.newAwayMessages + 1
 	while #away.list > 300 do
 		tremove(away.list, 1)
 	end
@@ -401,20 +413,6 @@ local function Capture(kind, text, sender, lineID, guid, bnSenderID)
 		ns.RefreshAway()
 	end
 end
-
--- fake messages for testing the window without anyone whispering
-function ns.AddTestMessages()
-	-- added to what is already saved: real messages are never replaced
-	if not Away() then
-		TidyChatDB.away = { start = time() - 600, stop = not ns.isAway and time() or nil, list = {} }
-	end
-	local list = Away().list
-	tinsert(list, { t = time() - 540, k = "whisper", from = "Testfriend", class = "MAGE", text = "Hey, want to run a dungeon?" })
-	tinsert(list, { t = time() - 300, k = "party", from = "Testfriend", class = "MAGE", text = "We're at the summoning stone." })
-	tinsert(list, { t = time() - 120, k = "leader", from = "Testleader", class = "WARRIOR", text = "Pulling in 1 minute." })
-	tinsert(list, { t = time() - 60, k = "whisper", from = "?", text = "(sent during combat; see the " .. ns.TAB_NAME .. " tab)" })
-end
-
 
 --[[ Whisper alerts ]]--
 

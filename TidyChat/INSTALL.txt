@@ -1,4 +1,4 @@
-TidyChat 1.5 - install on another computer
+TidyChat 1.6 - install on another computer
 ==========================================
 Made for the Family, by Claude and EonJoe.
 
@@ -17,18 +17,23 @@ Works on: the World of Warcraft "_forever_" client (interface 16001).
 
 4. Log in. After a few seconds TidyChat asks: "Make a Tells chat tab?"
    Click "Make the tab", then "Reload now". The tab is saved by the game,
-   so this is needed only once per computer.
+   so this is needed only once per character.
    (Missed it? Type /tc setup, or use Options > AddOns > TidyChat.)
 
 Notes
 -----
-- While you are AFK, whispers and party chat are saved. When you come
-  back, a "While you were away" window shows them. /tc opens it any time.
+- While you are AFK, the notice counts messages captured in that AFK
+  session. By default, the recap opens on return if it captured something
+  new. /tc opens your saved history any time.
+- To check live capture, go /afk outside combat and have someone send a
+  whisper and a party message. Check the notice for 2 new messages, then
+  return and confirm both appear in the recap. /tc status shows the count
+  for your current or last AFK session and the total in saved history.
 - Options: Options > AddOns > TidyChat, or /tc options.
 - /tc            show what was said while you were away
   /tc setup      make the Tells tab
   /tc clear      clear the away list
-  /tc test       add test messages to see the window
+  /tc test       preview the window with sample messages
   /tc status     is TidyChat saving right now?
   /tc errors     show recent errors
 - Font size and background of a chat tab: right-click the tab.

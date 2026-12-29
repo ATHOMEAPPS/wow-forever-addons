@@ -56,7 +56,7 @@ ns.On("PLAYER_LOGIN", function()
 		end)
 	get, set = Own("showWhenBack")
 	Checkbox("TIDYCHAT_SHOW_WHEN_BACK", "Show the list when I come back", "Open the \"While you were away\" window "
-		.. "when you stop being AFK, if anything was said. /tc opens it any time.", get, set)
+		.. "when you stop being AFK and new messages were saved. /tc opens your saved history any time.", get, set)
 	Button("Away messages", "Show list", function()
 		ns.ShowAway()
 	end, "Show what was said while you were away. Same as /tc.")

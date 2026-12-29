@@ -39,6 +39,7 @@ end
 
 --[[ 1. "While you were away" window ]]--
 
+local previewMessages
 local away = CreateFrame("Frame", "TidyChatAwayFrame", UIParent, "BackdropTemplate")
 away:SetSize(520, 320)
 away:SetFrameStrata("DIALOG") -- above the Options window, so Options doesn't need closing
@@ -114,9 +115,11 @@ clearButton:SetSize(90, 22)
 clearButton:SetPoint("BOTTOMLEFT", 12, 10)
 clearButton:SetText("Clear")
 clearButton:SetScript("OnClick", function()
-	TidyChatDB.away = nil
-	ns.RefreshAway()
-	ns.UpdateNotice()
+	if previewMessages then
+		ns.ShowAway()
+	else
+		ns.ClearAway()
+	end
 end)
 
 local closeButton = CreateFrame("Button", nil, away, "UIPanelButtonTemplate")
@@ -178,15 +181,18 @@ function ns.RefreshAway()
 	end
 	lines:Clear()
 	local data = TidyChatDB.away
-	local list = data and data.list or {}
+	local list = previewMessages or (data and data.list) or {}
 
-	if data and data.start then
+	if previewMessages then
+		when:SetText("Preview of sample messages")
+	elseif data and data.start then
 		local stop = data.stop and date("%H:%M", data.stop) or "now"
 		when:SetText(format("%s, %s to %s  |  %d message%s", date("%a %b %d", data.start),
 			date("%H:%M", data.start), stop, #list, #list == 1 and "" or "s"))
 	else
 		when:SetText("")
 	end
+	clearButton:SetText(previewMessages and "Show saved" or "Clear")
 
 	local today = date("%Y%m%d")
 	for _, e in ipairs(list) do
@@ -202,8 +208,27 @@ function ns.RefreshAway()
 	empty:SetShown(#list == 0)
 end
 
+local function ShowMessages(list)
+	previewMessages = list
+	if away:IsShown() then
+		ns.RefreshAway()
+	else
+		away:Show()
+	end
+end
+
 function ns.ShowAway()
-	away:Show()
+	ShowMessages()
+end
+
+local function ShowPreview()
+	local now = time()
+	ShowMessages({
+		{ t = now - 540, k = "whisper", from = "Testfriend", class = "MAGE", text = "Hey, want to run a dungeon?" },
+		{ t = now - 300, k = "party", from = "Testfriend", class = "MAGE", text = "We're at the summoning stone." },
+		{ t = now - 120, k = "leader", from = "Testleader", class = "WARRIOR", text = "Pulling in 1 minute." },
+		{ t = now - 60, k = "whisper", from = "?", text = "(sent during combat; see the " .. ns.TAB_NAME .. " tab)" },
+	})
 end
 
 away:SetScript("OnShow", function()
@@ -227,8 +252,7 @@ noticeText:SetPoint("CENTER")
 notice:SetScript("OnClick", function() ns.ShowAway() end)
 
 function ns.UpdateNotice()
-	local data = TidyChatDB and TidyChatDB.away
-	local count = data and data.list and #data.list or 0
+	local count = ns.newAwayMessages or 0
 	if ns.isAway and TidyChatDB.settings.capture then
 		if count > 0 then
 			noticeText:SetFormattedText("TidyChat: %d new message%s (click)", count, count == 1 and "" or "s")
@@ -374,22 +398,23 @@ SlashCmdList.TIDYCHAT = function(msg)
 	elseif cmd == "options" or cmd == "config" then
 		ns.OpenOptions()
 	elseif cmd == "clear" then
-		TidyChatDB.away = nil
-		ns.RefreshAway()
-		ns.UpdateNotice()
+		previewMessages = nil
+		ns.ClearAway()
 		ns.Print("away list cleared.")
 	elseif cmd == "test" then
-		ns.AddTestMessages()
-		ns.ShowAway()
-		ns.Print("added 4 test messages. /tc clear empties the whole list.")
+		ShowPreview()
 	elseif cmd == "status" then
 		local afk = UnitIsAFK("player")
 		local afkText = ns.IsSecret(afk) and "hidden by the game right now" or (afk and "yes" or "no")
 		local data = TidyChatDB.away
 		ns.Print("status:")
 		print("  AFK flag: " .. afkText .. "   chat lockdown: " .. (ns.InLockdown() and "ON" or "off"))
-		print("  saving now: " .. (ns.isAway and "yes" or "no") .. "   saving while AFK is " .. (TidyChatDB.settings.capture and "on" or "OFF (Options)"))
-		print("  away list: " .. (data and data.list and #data.list or 0) .. " message(s)")
+		local capture = TidyChatDB.settings.capture
+		print("  saving now: " .. (ns.isAway and capture and "yes" or "no") .. "   saving while AFK is " .. (capture and "on" or "OFF (Options)"))
+		print("  away history: " .. (data and data.list and #data.list or 0) .. " saved message(s)")
+		if ns.newAwayMessages ~= nil then
+			print((ns.isAway and "  this AFK: " or "  last AFK: ") .. ns.newAwayMessages .. " new message(s)")
+		end
 		print("  Tells tab: " .. (ns.FindTab() and "yes" or "not made yet (/tc setup)"))
 		local log = TidyChatDB.log or {}
 		print("  last AFK checks:")
@@ -410,7 +435,7 @@ SlashCmdList.TIDYCHAT = function(msg)
 		print("  /tc setup    - make the " .. ns.TAB_NAME .. " tab (whispers and party chat), then /reload")
 		print("  /tc options  - open the options (also Options > AddOns > TidyChat)")
 		print("  /tc clear    - clear the away list")
-		print("  /tc test     - add test messages to see the window")
+		print("  /tc test     - preview the window with sample messages")
 		print("  /tc status   - is TidyChat saving right now? (and the last AFK checks)")
 		print("  /tc errors   - show recent errors")
 		print("  Font size and background of a tab: right-click the tab.")
